@@ -9,7 +9,7 @@ description = "TCGplayer-keyed card scanning API on top of CollectorVision"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "collectorvision @ git+https://github.com/ipkstef/CollectorVision.git@main",
+  "collectorvision @ git+https://github.com/ipkstef/CollectorVision.git@f1ab5b80774698307c11381f8c7cafff50cdda38",
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
   "pandas>=2.0",
