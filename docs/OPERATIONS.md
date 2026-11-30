@@ -46,6 +46,33 @@ docker compose pull && docker compose up -d
 Rollback to a specific image SHA: edit `docker-compose.yml` to pin
 `ghcr.io/ipkstef/scan-and-identify:<sha>` and `docker compose up -d`.
 
+### Pinned versions
+
+Every build installs the same versions. Nothing upgrades on its own,
+including security fixes, so upgrades are a deliberate step.
+
+| What | Pinned in |
+|---|---|
+| Python packages | `constraints.txt` (exact versions; the Dockerfile installs with `pip install -c constraints.txt .`) |
+| Engine (`collectorvision`) | commit SHA in `pyproject.toml` |
+| Base image and pip | `Dockerfile` (`python:3.12.16-slim` by digest, `pip==26.3`) |
+
+Not pinned: the apt packages in the Dockerfile (`git`, `libgl1`,
+`libglib2.0-0`). `uv.lock` is gitignored and is not used by the image.
+
+To upgrade:
+
+1. Edit the versions (or delete the lines you want to float) in
+   `constraints.txt`, or change the engine SHA / base image digest.
+2. Build the image and check what it resolved:
+   `docker run --rm --entrypoint pip <image> freeze`.
+3. Before deploying, check identify results did not change: run the old
+   and new images side by side on different ports and send the same
+   `/identify-batch` request to both. A change in `onnxruntime` or `numpy`
+   is the one most likely to move scores.
+4. Copy the new `pip freeze` output back into `constraints.txt` so the file
+   matches what runs.
+
 ### Resource sizing
 
 | Resource | Need | Why |
@@ -149,6 +176,13 @@ scan-and-identify` to tail. Per-identify scoring telemetry lives on lines
 prefixed `identify scan_id=`, greppable for tier mix / score distribution
 analysis.
 
+Each of those lines ends with `fetch_ms` and `pipeline_ms`. In a batch,
+every image starts at the same moment, so both numbers include time spent
+waiting behind other cards, not only the download or the model. On
+2026-11-30 a 222-card batch showed `fetch_ms` climbing from 0.5 s to 6.5 s
+across the batch while the same images took 20-50 ms each when fetched
+alone, with all 16 cores on mtg-eye busy.
+
 ## Rotating the API key
 
 Generate a new key, update the website's secret, then redeploy with the
@@ -162,6 +196,7 @@ new value in `.env`. Single shared key in v1; no zero-downtime rotation.
 | Container exits with `FileNotFoundError: catalog.npz` | `SCAN_AND_IDENTIFY_CATALOG_PATH` points at a non-existent file | Verify path; rebuild image if catalog was supposed to be baked in |
 | Boot hangs >30s | R2 sync is timing out | Check `R2_TCGPLAYER_URL`, network reachability, credentials |
 | All `/identify` requests return 400 "Could not fetch image" | Consumer storage is unreachable from the container | Network/firewall; pre-signed URLs may have expired |
+| Some items in an `/identify-batch` response have `"error": "fetch failed: ... ReadTimeout"` | That image's download passed the 10 s timeout. Seen once (2026-11-30) on a 217-card batch, where downloads queued while the CPU was saturated | The rest of the batch is valid; resubmit only the failed items, or send smaller batches |
 | `/identify` returns wrong card consistently for one set | Catalog is stale for that set | Refresh catalog (see above) |
 | Slow `/identify` (>2s) | Image fetch from consumer storage is slow | Investigate storage latency; pre-warm with `--rotation_invariant false` for testing |
 | 429/503 from TCGplayer CDN during catalog build | Rare; we observed zero in production builds | Drop `--rate` and `--concurrency` in `download-images`; back-rejector pauses 5s automatically |
