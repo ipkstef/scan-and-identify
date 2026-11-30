@@ -1,5 +1,6 @@
 import io
 
+import httpx
 import respx
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -95,3 +96,32 @@ def test_identify_batch_thread_safety_under_concurrency(synthetic_catalog, synth
             assert 0.0 <= c["score"] <= 1.0
     # Response IDs are returned in the same order as requested
     assert [item["id"] for item in results] == [f"s{i:02d}" for i in range(n)]
+
+
+def test_identify_batch_survives_one_image_timing_out(synthetic_catalog, synthetic_parquets):
+    # One slow image must fail alone; the rest of the batch still returns.
+    state = AppState.bootstrap_for_tests("k", synthetic_catalog, synthetic_parquets)
+    client = TestClient(create_app(state))
+    with respx.mock(assert_all_called=True) as m:
+        m.get("https://e.com/a.png").mock(
+            return_value=Response(200, content=_png_bytes((255, 0, 0)))
+        )
+        m.get("https://e.com/slow.png").mock(side_effect=httpx.ReadTimeout("timed out"))
+        r = client.post(
+            "/identify-batch",
+            json={
+                "images": [
+                    {"id": "a", "image_url": "https://e.com/a.png"},
+                    {"id": "slow", "image_url": "https://e.com/slow.png"},
+                ],
+                "top_k": 2,
+                "rotation_invariant": False,
+            },
+            headers={"Authorization": "Bearer k"},
+        )
+    assert r.status_code == 200, r.text
+    results = {item["id"]: item for item in r.json()["results"]}
+    assert results["a"]["error"] is None
+    assert len(results["a"]["candidates"]) == 2
+    assert results["slow"]["candidates"] == []
+    assert "fetch failed" in results["slow"]["error"]

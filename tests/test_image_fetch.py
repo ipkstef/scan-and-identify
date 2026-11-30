@@ -57,3 +57,14 @@ async def test_fetch_image_raises_on_non_image_content():
         m.get(url).mock(return_value=Response(200, content=b"not an image"))
         with pytest.raises(FetchError):
             await fetch_image(url)
+
+
+@pytest.mark.asyncio
+async def test_fetch_image_raises_fetch_error_on_timeout():
+    # A network-level failure (here a read timeout) must surface as FetchError,
+    # the one error type callers handle — not leak out as an httpx exception.
+    url = "https://example.com/slow.png"
+    with respx.mock() as m:
+        m.get(url).mock(side_effect=httpx.ReadTimeout("timed out"))
+        with pytest.raises(FetchError, match="ReadTimeout"):
+            await fetch_image(url)
